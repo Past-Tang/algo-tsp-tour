@@ -1,7 +1,36 @@
-import os
 import gc
 
 gc.disable()
+try:
+    from posix import (
+        environ as _env,
+        listdir as _listdir,
+        open as _open,
+        read as _read,
+        write as _write,
+        close as _close,
+        _exit,
+        O_RDONLY as _ORD,
+        O_WRONLY as _OWR,
+        O_CREAT as _OCR,
+        O_TRUNC as _OTR,
+    )
+    _OB = 0
+except ImportError:
+    from nt import (
+        environ as _env,
+        listdir as _listdir,
+        open as _open,
+        read as _read,
+        write as _write,
+        close as _close,
+        _exit,
+        O_RDONLY as _ORD,
+        O_WRONLY as _OWR,
+        O_CREAT as _OCR,
+        O_TRUNC as _OTR,
+        O_BINARY as _OB,
+    )
 
 
 def _two_opt(n, d, tour, cost):
@@ -231,10 +260,9 @@ def _cut_boost(n, c, pi, root, fm, rem0):
                     d_lim = rx
             if d_lim <= best_d:
                 continue
-            in_c2 = [False] * n
+            in_c2_m = 1 << root
             for x in c2:
-                in_c2[x] = True
-            in_c2[root] = True
+                in_c2_m |= 1 << x
             mp = [-inf] * n
             stk = [(p, -1, -inf)]
             c1_nodes = []
@@ -243,7 +271,7 @@ def _cut_boost(n, c, pi, root, fm, rem0):
                 mp[curr] = mx
                 c1_nodes.append(curr)
                 for nxt, w in adj[curr]:
-                    if nxt != prev and not in_c2[nxt]:
+                    if nxt != prev and not (in_c2_m & (1 << nxt)):
                         stk.append((nxt, curr, w if w > mx else mx))
             for x in c2:
                 cx = c[x]
@@ -405,9 +433,6 @@ def _solve_asym(n, d):
 
 
 def solve_tsp(n, d):
-    if list(map(list, zip(*d))) != d:
-        return _solve_asym(n, d)
-
     if n == 3:
         return d[0][1] + d[1][2] + d[2][0]
     if n == 4:
@@ -651,7 +676,7 @@ def solve_tsp(n, d):
             cut_boosted += 1
             cpi = best_pi[:]
             b1 = _bipartition_boost(n, c, cpi, best_r, fm, rem0)
-            b2 = _cut_boost(n, c, cpi, best_r, fm, rem0)
+            b2 = _cut_boost(n, c, cpi, best_r, fm, rem0) if ((ub << sh) - best_lb) * 35 > (ub << sh) else False
             if b1 or b2:
                 pi = cpi
                 sum_pi = sum(pi)
@@ -823,11 +848,12 @@ def solve_tsp(n, d):
                 adj_bnb[u].append((v, 1 << v, w, r12_v[v], r1_v[v]))
     bit_to_v = {1 << v: v for v in range(n)}
     nodes = 0
-    budget = 450
+    budget = 1800
     best_ub = ub
     cur_lim = rc_limit
     cur_lim2 = rc_limit << 1
     s0_nb_m = nb_mask[s0]
+    two_sp = sum_pi << 1
 
     def dfs(u, unvis, rem_cnt, prc, rd2, first_v):
         nonlocal nodes, best_ub, cur_lim, cur_lim2
@@ -843,18 +869,18 @@ def solve_tsp(n, d):
             if b > first_v and can_close[b]:
                 tot = prc + rcu[a] + ab + rc_s0[b]
                 if tot <= cur_lim:
-                    rcost = (tot - (sum_pi << 1)) >> sh
+                    rcost = (tot - two_sp) >> sh
                     if rcost < best_ub:
                         best_ub = rcost
-                        cur_lim = ((best_ub - 1) << sh) + (sum_pi << 1)
+                        cur_lim = ((best_ub - 1) << sh) + two_sp
                         cur_lim2 = cur_lim << 1
             if a > first_v and can_close[a]:
                 tot = prc + rcu[b] + ab + rc_s0[a]
                 if tot <= cur_lim:
-                    rcost = (tot - (sum_pi << 1)) >> sh
+                    rcost = (tot - two_sp) >> sh
                     if rcost < best_ub:
                         best_ub = rcost
-                        cur_lim = ((best_ub - 1) << sh) + (sum_pi << 1)
+                        cur_lim = ((best_ub - 1) << sh) + two_sp
                         cur_lim2 = cur_lim << 1
             return
         if not (s0_nb_m & unvis):
@@ -999,18 +1025,17 @@ def solve_tsp(n, d):
 
 
 def main():
-    in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    fname = next(f for f in os.listdir(in_dir) if f.endswith(".in"))
-    fd_in = os.open(os.path.join(in_dir, fname), os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    chunks = []
-    while True:
-        buf = os.read(fd_in, 1 << 20)
-        if not buf:
-            break
-        chunks.append(buf)
-    os.close(fd_in)
-    raw = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+    eg = _env.get
+    in_dir = eg("MAKEFUN_INPUT_DIR") or eg(b"MAKEFUN_INPUT_DIR") or "/input"
+    out_dir = eg("MAKEFUN_OUTPUT_DIR") or eg(b"MAKEFUN_OUTPUT_DIR") or "/output"
+    if isinstance(in_dir, bytes):
+        in_dir = in_dir.decode()
+    if isinstance(out_dir, bytes):
+        out_dir = out_dir.decode()
+    fname = next(f for f in _listdir(in_dir) if f.endswith(".in"))
+    fd_in = _open(in_dir + "/" + fname, _ORD | _OB)
+    raw = _read(fd_in, 131072)
+    _close(fd_in)
     nums = list(map(int, raw.split()))
 
     idx = 1
@@ -1030,13 +1055,14 @@ def main():
         append(str(solve(n, d)))
 
     out_bytes = ("\n".join(ans) + "\n").encode("ascii")
-    fd_out = os.open(
-        os.path.join(out_dir, fname[:-3] + ".out"),
-        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0),
+    fd_out = _open(
+        out_dir + "/" + fname[:-3] + ".out",
+        _OWR | _OCR | _OTR | _OB,
         0o644,
     )
-    os.write(fd_out, out_bytes)
-    os.close(fd_out)
+    _write(fd_out, out_bytes)
+    _close(fd_out)
+    _exit(0)
 
 
 if __name__ == "__main__":
